@@ -5,8 +5,6 @@ import {
   Gift,
   LogOut,
   RotateCcw,
-  ShieldCheck,
-  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -14,7 +12,7 @@ import { GiftBox3D } from './GiftBox3D';
 import { fetchTrueRandomIndex, reindexPrizes, selectPrizeByIndex } from '../utils/drawLogic';
 import { festiveAudio } from '../utils/sound';
 import { recordPlayerWin } from '../firebase';
-import type { GiftTheme, Player, Prize, RandomSource } from '../types';
+import type { GiftTheme, Player, Prize } from '../types';
 
 interface GiftDrawArenaProps {
   player: Player;
@@ -40,19 +38,25 @@ interface FallingBoxMeta {
 
 const THEMES: GiftTheme[] = ['crimson-gold', 'pine-crimson', 'snow-pine'];
 
-const FALLING_BOX_CONFIG: FallingBoxMeta[] = Array.from({ length: 9 }, (_, idx) => ({
-  id: idx + 1,
-  theme: THEMES[idx % THEMES.length],
-  // 9 evenly spaced horizontal lanes so boxes never pile up
-  xPercent: 4 + idx * 10.6,
-  startYRatio: 0.05 + ((idx * 0.27) % 0.65),
-  speedPxPerSec: 38 + (idx % 3) * 14,
-  swayAmp: 10 + (idx % 3) * 4,
-  swayFreq: 0.85 + (idx % 4) * 0.22,
-  swayPhase: idx * 1.15,
-  rotAmp: 6 + (idx % 3) * 3,
-  scale: 0.92 + (idx % 3) * 0.06,
-}));
+const LANE_COUNT = 10;
+
+const FALLING_BOX_CONFIG: FallingBoxMeta[] = Array.from({ length: 20 }, (_, idx) => {
+  const lane = idx % LANE_COUNT;
+  const wave = Math.floor(idx / LANE_COUNT);
+  return {
+    id: idx + 1,
+    theme: THEMES[idx % THEMES.length],
+    // 20 boxes across 10 lanes in 2 staggered vertical waves for dense festive snowfall
+    xPercent: 3 + lane * 9.6 + wave * 2.8,
+    startYRatio: wave * 0.52 + ((lane * 0.19) % 0.48) - 0.12,
+    speedPxPerSec: 95 + (idx % 5) * 26,
+    swayAmp: 10 + (idx % 3) * 4,
+    swayFreq: 0.95 + (idx % 4) * 0.25,
+    swayPhase: idx * 0.9,
+    rotAmp: 7 + (idx % 3) * 3,
+    scale: 0.86 + (idx % 3) * 0.08,
+  };
+});
 
 function fireFestiveConfetti(): void {
   const colors = ['#DC2626', '#15803D', '#F59E0B', '#FFFFFF'];
@@ -102,9 +106,6 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
   const [wonPrizeName, setWonPrizeName] = useState<string | null>(player.prizeWon);
   const [wonPrizeIndex, setWonPrizeIndex] = useState<number | null>(player.prizeIndex);
   const [wonPrizeIcon, setWonPrizeIcon] = useState<string>('🎁');
-  const [randomSource, setRandomSource] = useState<RandomSource>(
-    player.randomSource || 'random.org'
-  );
   const [drawError, setDrawError] = useState<string | null>(null);
 
   const arenaRef = useRef<HTMLDivElement | null>(null);
@@ -118,13 +119,12 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       setDrawPhase('revealed');
       setWonPrizeName(player.prizeWon);
       setWonPrizeIndex(player.prizeIndex);
-      if (player.randomSource) setRandomSource(player.randomSource);
       const matched = orderedPrizes.find(
         (p) => p.index === player.prizeIndex || p.name === player.prizeWon
       );
       if (matched?.icon) setWonPrizeIcon(matched.icon);
     }
-  }, [player.hasPlayed, player.prizeWon, player.prizeIndex, player.randomSource, orderedPrizes]);
+  }, [player.hasPlayed, player.prizeWon, player.prizeIndex, orderedPrizes]);
 
   // Continuous 60fps falling gift box animation via compositor transform
   useEffect(() => {
@@ -179,8 +179,9 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
 
         if (item.y > height + 30) {
           item.y = -165;
-          const laneSpan = Math.max(width - 130, 200) / 9;
-          item.baseX = idx * laneSpan + Math.random() * Math.max(laneSpan * 0.35, 10);
+          const laneSpan = Math.max(width - 130, 200) / LANE_COUNT;
+          const laneIdx = idx % LANE_COUNT;
+          item.baseX = laneIdx * laneSpan + Math.random() * Math.max(laneSpan * 0.45, 12);
         }
 
         const swayX = Math.sin(item.elapsed * item.swayFreq) * item.swayAmp;
@@ -242,7 +243,6 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       setWonPrizeName(chosenPrize.name);
       setWonPrizeIndex(chosenPrize.index);
       setWonPrizeIcon(chosenPrize.icon || '🎁');
-      setRandomSource(randomResult.source);
       setDrawPhase('revealed');
 
       onPlayerUpdated({
@@ -461,18 +461,6 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
                     </h2>
 
                     <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-emerald-100/85">
-                      {randomSource === 'random.org' ? (
-                        <span className="inline-flex items-center gap-1.5 text-amber-200">
-                          <ShieldCheck className="h-4 w-4" />
-                          <span>Verified by Random.org</span>
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1.5 text-emerald-100/80">
-                          <Sparkles className="h-4 w-4 text-amber-300" />
-                          <span>Ngẫu nhiên bảo mật Crypto</span>
-                        </span>
-                      )}
-                      <span aria-hidden="true">·</span>
                       <span>Bạn đã hoàn thành 1 lượt chọn</span>
                     </div>
 

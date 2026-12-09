@@ -14,7 +14,6 @@ interface FestiveLoginProps {
 }
 
 export const FestiveLogin: React.FC<FestiveLoginProps> = ({
-  prizeCount,
   isMuted,
   onToggleMute,
   onPlayerStart,
@@ -89,10 +88,9 @@ export const FestiveLogin: React.FC<FestiveLoginProps> = ({
               onOpenAdmin();
             }}
             aria-label="Mở khu vực Quản trị"
-            className="absolute top-4 right-4 z-20 flex items-center gap-1.5 rounded-lg border border-amber-300/30 bg-amber-500/15 px-3 py-1.5 text-xs font-medium text-amber-200 whitespace-nowrap shrink-0 transition-all hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+            className="absolute top-4 right-4 z-20 flex items-center justify-center rounded-lg border border-amber-300/30 bg-amber-500/15 p-2 text-amber-200 shrink-0 transition-all hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-amber-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
           >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Admin</span>
+            <KeyRound className="h-4 w-4" />
           </button>
 
           <div className="grid items-center gap-8 md:grid-cols-12">
@@ -169,11 +167,7 @@ export const FestiveLogin: React.FC<FestiveLoginProps> = ({
               </form>
 
               <div className="mt-5 flex flex-wrap items-center gap-2 border-t border-white/15 pt-4 text-xs text-emerald-100/75 tabular-nums">
-                <span>{prizeCount} phần quà đang chờ</span>
-                <span aria-hidden="true">·</span>
                 <span>1 lượt chọn mỗi người</span>
-                <span aria-hidden="true">·</span>
-                <span>Ngẫu nhiên công bằng Random.org</span>
               </div>
             </div>
           </div>

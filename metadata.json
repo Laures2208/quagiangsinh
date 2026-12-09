@@ -1,0 +1,6 @@
+{
+  "name": "Bốc Thăm Trúng Thưởng Giáng Sinh",
+  "description": "Ứng dụng bốc thăm trúng thưởng Giáng Sinh tương tác 3D thời gian thực với hộp quà rơi, Random.org và Firebase Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

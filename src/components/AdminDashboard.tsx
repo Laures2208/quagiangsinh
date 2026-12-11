@@ -7,6 +7,7 @@ import {
   Download,
   Gift,
   LogOut,
+  Music,
   Pencil,
   Plus,
   RotateCcw,
@@ -24,6 +25,7 @@ import {
 } from '../firebase';
 import { filterPlayers, formatPlayersCsv, reindexPrizes } from '../utils/drawLogic';
 import { festiveAudio } from '../utils/sound';
+import { MusicPickerPanel } from './MusicPickerPanel';
 import type { Player, PlayerFilterMode, Prize } from '../types';
 
 interface AdminDashboardProps {
@@ -39,7 +41,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   players,
   onExitAdmin,
 }) => {
-  const [activeTab, setActiveTab] = useState<'prizes' | 'players'>('prizes');
+  const [activeTab, setActiveTab] = useState<'prizes' | 'players' | 'music'>('prizes');
 
   // Prize pool state
   const [newPrizeName, setNewPrizeName] = useState('');
@@ -198,6 +200,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           >
             <Users className="h-4 w-4" />
             <span>Danh sách Người Chơi & Trúng Thưởng</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              festiveAudio.playButtonTap();
+              setActiveTab('music');
+            }}
+            className={`flex items-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold whitespace-nowrap shrink-0 transition-colors ${
+              activeTab === 'music'
+                ? 'bg-gradient-to-r from-[#DC2626] to-[#991B1B] text-white shadow-md'
+                : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
+            }`}
+          >
+            <Music className="h-4 w-4" />
+            <span>Nhạc Giáng Sinh</span>
           </button>
         </div>
 
@@ -601,6 +619,28 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </div>
               </>
             )}
+          </section>
+        )}
+
+        {/* TAB 3: HOLIDAY BACKGROUND MUSIC SETTINGS */}
+        {activeTab === 'music' && (
+          <section className="mt-6 rounded-3xl border border-white/25 bg-white/12 p-5 backdrop-blur-xl sm:p-8">
+            <div className="mb-6 border-b border-white/15 pb-4">
+              <h2 className="font-display text-xl font-semibold text-white">
+                Cài đặt Nhạc Nền Giáng Sinh
+              </h2>
+              <p className="mt-1 text-sm text-emerald-100/75">
+                Tải lên tệp nhạc MP3/WAV/OGG/M4A, dán đường dẫn URL, hoặc đặt tệp{' '}
+                <code className="rounded bg-black/30 px-1.5 py-0.5 font-mono text-xs text-amber-200">
+                  public/music.mp3
+                </code>{' '}
+                trước khi triển khai Vercel để tự động phát âm lượng lớn khi người chơi vào phòng quà 3D.
+              </p>
+            </div>
+
+            <div className="max-w-xl">
+              <MusicPickerPanel />
+            </div>
           </section>
         )}
       </div>

@@ -2,12 +2,14 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import confetti from 'canvas-confetti';
 import {
+  Eye,
   Gift,
   LogOut,
   RotateCcw,
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { WinterSceneCanvas } from './scene/WinterSceneCanvas';
 import { GiftBox3D } from './GiftBox3D';
 import { fetchTrueRandomIndex, reindexPrizes, selectPrizeByIndex } from '../utils/drawLogic';
 import { festiveAudio } from '../utils/sound';
@@ -18,45 +20,21 @@ interface GiftDrawArenaProps {
   player: Player;
   prizes: Prize[];
   isMuted: boolean;
+  volume: number;
   onToggleMute: () => void;
+  onVolumeChange: (volume: number) => void;
   onPlayerUpdated: (updated: Player) => void;
   onExitArena: () => void;
 }
 
-interface FallingBoxMeta {
-  id: number;
-  theme: GiftTheme;
-  xPercent: number;
-  startYRatio: number;
-  speedPxPerSec: number;
-  swayAmp: number;
-  swayFreq: number;
-  swayPhase: number;
-  rotAmp: number;
-  scale: number;
+const GIFT_THEME_CYCLE: GiftTheme[] = ['crimson-gold', 'pine-crimson', 'snow-pine'];
+
+function getThemeForGiftId(giftId: string | null): GiftTheme {
+  if (!giftId) return 'crimson-gold';
+  const match = giftId.match(/\d+/);
+  const num = match ? Number.parseInt(match[0], 10) : 1;
+  return GIFT_THEME_CYCLE[(Math.max(num, 1) - 1) % GIFT_THEME_CYCLE.length];
 }
-
-const THEMES: GiftTheme[] = ['crimson-gold', 'pine-crimson', 'snow-pine'];
-
-const LANE_COUNT = 10;
-
-const FALLING_BOX_CONFIG: FallingBoxMeta[] = Array.from({ length: 20 }, (_, idx) => {
-  const lane = idx % LANE_COUNT;
-  const wave = Math.floor(idx / LANE_COUNT);
-  return {
-    id: idx + 1,
-    theme: THEMES[idx % THEMES.length],
-    // 20 boxes across 10 lanes in 2 staggered vertical waves for dense festive snowfall
-    xPercent: 3 + lane * 9.6 + wave * 2.8,
-    startYRatio: wave * 0.52 + ((lane * 0.19) % 0.48) - 0.12,
-    speedPxPerSec: 95 + (idx % 5) * 26,
-    swayAmp: 10 + (idx % 3) * 4,
-    swayFreq: 0.95 + (idx % 4) * 0.25,
-    swayPhase: idx * 0.9,
-    rotAmp: 7 + (idx % 3) * 3,
-    scale: 0.86 + (idx % 3) * 0.08,
-  };
-});
 
 function fireFestiveConfetti(): void {
   const colors = ['#DC2626', '#15803D', '#F59E0B', '#FFFFFF'];
@@ -88,35 +66,33 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
   player,
   prizes,
   isMuted,
+  volume,
   onToggleMute,
+  onVolumeChange,
   onPlayerUpdated,
   onExitArena,
 }) => {
   const orderedPrizes = useMemo(() => reindexPrizes(prizes), [prizes]);
-  const [drawPhase, setDrawPhase] = useState<'falling' | 'opening' | 'revealed'>(
-    player.hasPlayed ? 'revealed' : 'falling'
+  const [drawPhase, setDrawPhase] = useState<'idle' | 'opening' | 'revealed'>(
+    player.hasPlayed ? 'revealed' : 'idle'
   );
-  const [selectedTheme, setSelectedTheme] = useState<GiftTheme>(() => {
-    if (typeof window === 'undefined') return 'crimson-gold';
-    const saved = window.localStorage.getItem(`xmas_box_theme_${player.id}`);
-    return saved === 'crimson-gold' || saved === 'pine-crimson' || saved === 'snow-pine'
-      ? saved
-      : 'crimson-gold';
+  const [selectedGiftId, setSelectedGiftId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    return window.localStorage.getItem(`xmas_box_id_${player.id}`);
   });
+  const [showRevealCard, setShowRevealCard] = useState<boolean>(Boolean(player.hasPlayed));
   const [wonPrizeName, setWonPrizeName] = useState<string | null>(player.prizeWon);
   const [wonPrizeIndex, setWonPrizeIndex] = useState<number | null>(player.prizeIndex);
   const [wonPrizeIcon, setWonPrizeIcon] = useState<string>('🎁');
   const [drawError, setDrawError] = useState<string | null>(null);
 
-  const arenaRef = useRef<HTMLDivElement | null>(null);
-  const boxRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const hoveredIdxRef = useRef<number | null>(null);
   const isDrawingRef = useRef(false);
 
   // Sync if player state updates from Firestore/local reset
   useEffect(() => {
     if (player.hasPlayed && player.prizeWon) {
       setDrawPhase('revealed');
+      setShowRevealCard(true);
       setWonPrizeName(player.prizeWon);
       setWonPrizeIndex(player.prizeIndex);
       const matched = orderedPrizes.find(
@@ -126,84 +102,33 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
     }
   }, [player.hasPlayed, player.prizeWon, player.prizeIndex, orderedPrizes]);
 
-  // Continuous 60fps falling gift box animation via compositor transform
+  // If player reloaded directly into Arena, resume/start cheerful music on first pointer interaction
   useEffect(() => {
-    if (drawPhase !== 'falling') return;
-
-    const prefersReducedMotion =
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    const arenaEl = arenaRef.current;
-    if (!arenaEl) return;
-
-    let animId = 0;
-    let lastTime = performance.now();
-
-    const state = FALLING_BOX_CONFIG.map((cfg) => {
-      const rect = arenaEl.getBoundingClientRect();
-      const width = Math.max(rect.width, 320);
-      const height = Math.max(rect.height, 460);
-      return {
-        ...cfg,
-        baseX: (cfg.xPercent / 100) * Math.max(width - 120, 180),
-        y: cfg.startYRatio * (height - 140),
-        elapsed: cfg.swayPhase,
-      };
-    });
-
-    if (prefersReducedMotion) {
-      state.forEach((item, idx) => {
-        const el = boxRefs.current[idx];
-        if (el) {
-          el.style.transform = `translate3d(${item.baseX}px, ${Math.min(item.y, 320)}px, 0) scale(${item.scale})`;
-        }
-      });
-      return;
-    }
-
-    const tick = (now: number) => {
-      const dt = Math.min((now - lastTime) / 1000, 0.05);
-      lastTime = now;
-
-      const rect = arenaEl.getBoundingClientRect();
-      const width = Math.max(rect.width, 320);
-      const height = Math.max(rect.height, 460);
-
-      state.forEach((item, idx) => {
-        // Pause hovered box so users and pointers can click reliably
-        if (hoveredIdxRef.current !== idx) {
-          item.y += item.speedPxPerSec * dt;
-          item.elapsed += dt;
-        }
-
-        if (item.y > height + 30) {
-          item.y = -165;
-          const laneSpan = Math.max(width - 130, 200) / LANE_COUNT;
-          const laneIdx = idx % LANE_COUNT;
-          item.baseX = laneIdx * laneSpan + Math.random() * Math.max(laneSpan * 0.45, 12);
-        }
-
-        const swayX = Math.sin(item.elapsed * item.swayFreq) * item.swayAmp;
-        const clampedX = Math.max(10, Math.min(item.baseX + swayX, width - 122));
-        const rotZ = Math.sin(item.elapsed * item.swayFreq * 0.9) * item.rotAmp;
-        const rotY = Math.cos(item.elapsed * 0.7) * 12;
-
-        const el = boxRefs.current[idx];
-        if (el) {
-          el.style.transform = `translate3d(${clampedX.toFixed(1)}px, ${item.y.toFixed(1)}px, 0) rotateY(${rotY.toFixed(1)}deg) rotateZ(${rotZ.toFixed(1)}deg) scale(${item.scale})`;
-        }
-      });
-
-      animId = requestAnimationFrame(tick);
+    if (isMuted || festiveAudio.isMusicPlaying()) return;
+    const handleUnlock = () => {
+      if (!festiveAudio.isMuted() && !festiveAudio.isMusicPlaying()) {
+        festiveAudio.startHolidayMusic();
+      }
+      window.removeEventListener('pointerdown', handleUnlock);
     };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+    };
+  }, [isMuted]);
 
-    animId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(animId);
-  }, [drawPhase]);
+  const snowmanSpeechMessage = useMemo(() => {
+    if (drawPhase === 'opening') {
+      return `Tuyệt vời ${player.name}! Đang mở hộp quà bí mật cho bạn...`;
+    }
+    if (drawPhase === 'revealed' && wonPrizeName) {
+      return `Chúc mừng ${player.name} đã trúng Quà #${wonPrizeIndex ?? 1}: ${wonPrizeName}! Giáng Sinh an lành!`;
+    }
+    return `Chúc mừng Giáng Sinh ${player.name}! Vui lòng vuốt chọn 1 phần quà.`;
+  }, [drawPhase, player.name, wonPrizeIndex, wonPrizeName]);
 
-  const handleGiftClick = async (theme: GiftTheme) => {
-    if (isDrawingRef.current || player.hasPlayed || drawPhase !== 'falling') {
+  const handleSelectGift = async (giftId: string) => {
+    if (isDrawingRef.current || player.hasPlayed || drawPhase !== 'idle') {
       return;
     }
     if (orderedPrizes.length === 0) {
@@ -213,9 +138,9 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
 
     isDrawingRef.current = true;
     setDrawError(null);
-    setSelectedTheme(theme);
+    setSelectedGiftId(giftId);
     if (typeof window !== 'undefined') {
-      window.localStorage.setItem(`xmas_box_theme_${player.id}`, theme);
+      window.localStorage.setItem(`xmas_box_id_${player.id}`, giftId);
     }
     setDrawPhase('opening');
     festiveAudio.playBoxSelectSound();
@@ -244,6 +169,7 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       setWonPrizeIndex(chosenPrize.index);
       setWonPrizeIcon(chosenPrize.icon || '🎁');
       setDrawPhase('revealed');
+      setShowRevealCard(true);
 
       onPlayerUpdated({
         ...player,
@@ -258,234 +184,254 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       fireFestiveConfetti();
     } catch {
       isDrawingRef.current = false;
-      setDrawPhase('falling');
+      setDrawPhase('idle');
       setDrawError('Có sự cố khi mở hộp quà. Vui lòng chọn lại một hộp quà khác.');
     }
   };
 
+  const selectedTheme = getThemeForGiftId(selectedGiftId);
+
   return (
-    <div className="relative z-10 flex h-screen flex-col overflow-hidden pt-8">
-      {/* Compact Top Bar Header (<= 15% mobile height) */}
-      <header className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 border-b border-white/15 px-4 py-3 sm:px-6">
-        <span className="font-display text-base font-semibold text-amber-200 whitespace-nowrap shrink-0 sm:text-lg">
-          Giáng Sinh An Lành
-        </span>
-
-        <div className="hidden items-center gap-2 text-sm text-emerald-50/90 tabular-nums md:flex">
-          <span className="font-medium text-white truncate max-w-[200px]">{player.name}</span>
-          <span aria-hidden="true">·</span>
-          <span className="font-mono text-xs font-semibold text-amber-300">
-            {player.hasPlayed ? '0 Lượt chọn' : '1 Lượt chọn'}
-          </span>
-        </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              onToggleMute();
-              festiveAudio.playButtonTap();
-            }}
-            aria-label={isMuted ? 'Bật âm thanh hiệu ứng' : 'Tắt âm thanh hiệu ứng'}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-emerald-50 transition-colors hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-          >
-            {isMuted ? (
-              <VolumeX className="h-4 w-4 text-rose-300" />
-            ) : (
-              <Volume2 className="h-4 w-4 text-amber-300" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              festiveAudio.playButtonTap();
-              onExitArena();
-            }}
-            className="flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-          >
-            <LogOut className="h-3.5 w-3.5" />
-            <span>Thoát</span>
-          </button>
-        </div>
-      </header>
-
-      {/* Mobile Player Status Strip */}
-      <div className="flex items-center justify-center gap-2 border-b border-white/10 bg-black/15 px-4 py-1.5 text-xs text-emerald-50 tabular-nums md:hidden">
-        <span className="font-medium truncate max-w-[180px]">{player.name}</span>
-        <span aria-hidden="true">·</span>
-        <span className="font-mono font-semibold text-amber-300">
-          {player.hasPlayed ? '0 Lượt chọn' : '1 Lượt chọn'}
-        </span>
-      </div>
-
-      {/* Decorative Banner Prompt */}
-      {drawPhase === 'falling' && (
-        <div className="mx-auto mt-3 max-w-2xl px-4 text-center">
-          <h1
-            className="font-display text-2xl font-bold text-white sm:text-3xl"
-            style={{ textWrap: 'balance' }}
-          >
-            Chọn Một Hộp Quà Đang Rơi
-          </h1>
-          <p className="mt-1 text-sm text-emerald-100/80">
-            Chạm vào chiếc hộp mang lại cảm giác may mắn nhất · Quỹ quà hiện có{' '}
-            <span className="font-mono font-semibold text-amber-200 tabular-nums">
-              {orderedPrizes.length}
-            </span>{' '}
-            món quà
-          </p>
-          {drawError && (
-            <p role="alert" className="mt-2 text-sm font-medium text-rose-200">
-              {drawError}
-            </p>
-          )}
-        </div>
-      )}
-
-      {/* Main Falling Arena */}
-      <div
-        ref={arenaRef}
-        data-testid="gift-arena"
-        data-phase={drawPhase}
-        className="relative flex-1 overflow-hidden"
-      >
-        {/* Falling Gift Boxes Layer */}
-        {drawPhase === 'falling' && orderedPrizes.length > 0 && (
-          <div className="absolute inset-0">
-            {FALLING_BOX_CONFIG.map((box, idx) => (
-              <div
-                key={box.id}
-                ref={(el) => {
-                  boxRefs.current[idx] = el;
-                }}
-                onPointerEnter={() => {
-                  hoveredIdxRef.current = idx;
-                }}
-                onPointerLeave={() => {
-                  if (hoveredIdxRef.current === idx) {
-                    hoveredIdxRef.current = null;
-                  }
-                }}
-                className="perspective-1000 absolute top-0 left-0 will-change-transform"
-              >
-                <GiftBox3D
-                  theme={box.theme}
-                  size="md"
-                  state="idle"
-                  testId={`falling-gift-${box.id}`}
-                  label={`Mở hộp quà Giáng Sinh số ${box.id}`}
-                  onMouseEnter={() => festiveAudio.playHoverChime()}
-                  onClick={() => handleGiftClick(box.theme)}
-                />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Empty Prize Pool Guard */}
-        {drawPhase === 'falling' && orderedPrizes.length === 0 && (
-          <div className="flex h-full items-center justify-center p-6">
-            <div className="max-w-md rounded-2xl border border-white/25 bg-white/15 p-6 text-center backdrop-blur-lg">
+    <div
+      data-testid="gift-arena"
+      data-phase={drawPhase}
+      className="relative h-screen w-full overflow-hidden bg-[#06152B] text-white"
+    >
+      {/* Fullscreen Interactive 3D Winter Night Scene */}
+      <div className="absolute inset-0 z-0">
+        {orderedPrizes.length > 0 ? (
+          <WinterSceneCanvas
+            drawPhase={drawPhase}
+            selectedGiftId={selectedGiftId}
+            speechMessage={snowmanSpeechMessage}
+            onSelectGift={handleSelectGift}
+            onGiftHoverSound={() => festiveAudio.playHoverChime()}
+          />
+        ) : (
+          <div className="flex h-full items-center justify-center bg-[#071832] p-6">
+            <div className="max-w-md rounded-2xl border border-white/25 bg-[#0D2446] p-6 text-center shadow-2xl">
               <Gift className="mx-auto h-10 w-10 text-amber-300" />
               <h2 className="font-display mt-3 text-xl font-semibold text-white">
                 Kho Quà Tạm Thời Trống
               </h2>
-              <p className="mt-2 text-sm text-emerald-100/80">
+              <p className="mt-2 text-sm text-sky-100/85">
                 Quản trị viên chưa thêm phần quà nào. Vui lòng quay lại sau ít phút.
               </p>
             </div>
           </div>
         )}
+      </div>
 
-        {/* Opening Shaking Sequence & Prize Reveal Modal */}
-        <AnimatePresence>
-          {(drawPhase === 'opening' || drawPhase === 'revealed') && (
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              className="absolute inset-0 z-30 flex items-center justify-center p-4"
+      {/* Compact Top Bar HUD (Opaque/translucent dark surface, NO backdrop-blur over WebGL) */}
+      <header className="pointer-events-none relative z-30 w-full">
+        <div className="pointer-events-auto flex w-full items-center justify-between gap-2 border-b border-white/15 bg-[#061628]/90 px-3 py-2 sm:gap-3 sm:px-6 sm:py-2.5">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="font-display text-sm font-semibold text-amber-200 whitespace-nowrap shrink-0 sm:text-lg">
+              Giáng Sinh An Lành
+            </span>
+            <span
+              className="hidden h-4 w-px bg-white/20 md:inline-block"
+              aria-hidden="true"
+            />
+            <div className="hidden items-center gap-2 text-sm text-sky-100/90 tabular-nums md:flex">
+              <span className="font-medium text-white truncate max-w-[180px]">
+                {player.name}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-xs font-semibold text-amber-300">
+                {player.hasPlayed ? '0 Lượt chọn' : '1 Lượt chọn'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0 sm:gap-2.5">
+            {/* Music Volume & Mute Controls */}
+            <div className="flex items-center gap-1 rounded-xl border border-white/20 bg-[#0D2442] px-1 py-0.5 sm:gap-1.5 sm:px-2 sm:py-1">
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleMute();
+                  festiveAudio.playButtonTap();
+                }}
+                aria-label={isMuted ? 'Bật nhạc Giáng Sinh' : 'Tắt nhạc Giáng Sinh'}
+                className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg text-amber-200 transition-colors hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+              >
+                {isMuted || volume === 0 ? (
+                  <VolumeX className="h-4 w-4 text-rose-300" />
+                ) : (
+                  <Volume2 className="h-4 w-4 text-amber-300" />
+                )}
+              </button>
+              <label htmlFor="holiday-music-volume" className="sr-only">
+                Âm lượng nhạc Giáng Sinh
+              </label>
+              <input
+                id="holiday-music-volume"
+                type="range"
+                min={0}
+                max={100}
+                value={isMuted ? 0 : Math.round(volume * 100)}
+                onChange={(e) => onVolumeChange(Number(e.target.value) / 100)}
+                aria-label="Âm lượng nhạc Giáng Sinh"
+                className="hidden h-1.5 w-16 cursor-pointer accent-amber-400 sm:block"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                festiveAudio.playButtonTap();
+                onExitArena();
+              }}
+              className="flex cursor-pointer items-center gap-1 rounded-xl border border-white/20 bg-[#0D2442] px-2 py-1.5 text-[11px] font-medium text-white whitespace-nowrap shrink-0 transition-colors hover:bg-[#14335B] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 sm:gap-1.5 sm:px-3 sm:py-2 sm:text-xs"
             >
-              <div className="flex w-full max-w-lg flex-col items-center">
-                {/* Centered 3D Box Zooming / Shaking / Opening */}
-                <motion.div
-                  initial={{ scale: 0.55, y: 40, opacity: 0 }}
-                  animate={{ scale: 1, y: 0, opacity: 1 }}
-                  transition={{ type: 'spring', stiffness: 260, damping: 20 }}
-                  className="mb-4"
+              <LogOut className="h-3.5 w-3.5" />
+              <span>Thoát</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Compact Mobile Player Strip */}
+        <div className="pointer-events-auto flex items-center justify-center gap-2 border-b border-white/10 bg-[#051222]/85 px-4 py-1 text-xs text-sky-100 tabular-nums md:hidden">
+          <span className="font-medium truncate max-w-[180px]">{player.name}</span>
+          <span aria-hidden="true">·</span>
+          <span className="font-mono font-semibold text-amber-300">
+            {player.hasPlayed ? '0 Lượt chọn' : '1 Lượt chọn'}
+          </span>
+        </div>
+      </header>
+
+      {/* Error Toast if Draw Failed */}
+      {drawError && (
+        <div className="pointer-events-none fixed inset-x-0 top-24 z-30 flex justify-center px-4">
+          <p
+            role="alert"
+            className="pointer-events-auto rounded-xl border border-rose-400/50 bg-[#3B0D16]/95 px-4 py-2 text-sm font-medium text-rose-100 shadow-lg"
+          >
+            {drawError}
+          </p>
+        </div>
+      )}
+
+      {/* Subtle Bottom Guidance Strip while Idle */}
+      {drawPhase === 'idle' && orderedPrizes.length > 0 && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-20 flex justify-center px-4">
+          <div className="rounded-xl border border-amber-300/35 bg-[#061628]/88 px-4 py-2 text-center text-xs font-medium text-amber-100 shadow-lg sm:text-sm">
+            Vuốt ngang để xoay 360° quanh cây thông · Chạm vào 1 hộp quà bất kỳ để mở
+          </div>
+        </div>
+      )}
+
+      {/* Dramatic Opening Sequence Indicator */}
+      <AnimatePresence>
+        {drawPhase === 'opening' && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="pointer-events-none fixed inset-x-0 bottom-8 z-30 flex justify-center px-4"
+          >
+            <div className="rounded-2xl border border-amber-300/50 bg-[#061628]/92 px-6 py-3 text-center shadow-2xl">
+              <p className="font-display text-lg font-semibold text-amber-200 sm:text-xl">
+                Đang mở hộp quà bí mật...
+              </p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Prize Reveal Card (Solid dark navy panel, NO backdrop-blur over WebGL) */}
+      <AnimatePresence>
+        {drawPhase === 'revealed' && showRevealCard && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-[25] flex items-center justify-center bg-black/45 p-4 pt-16"
+          >
+            <motion.div
+              data-testid="prize-reveal-card"
+              initial={{ opacity: 0, scale: 0.9, rotateX: 12, y: 20 }}
+              animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
+              transition={{ type: 'spring', stiffness: 280, damping: 22 }}
+              className="w-full max-w-md rounded-3xl border border-amber-300/60 bg-[#071A2E]/96 p-6 text-center shadow-2xl sm:p-8"
+            >
+              <div className="mx-auto mb-3 flex justify-center">
+                <GiftBox3D theme={selectedTheme} size="md" state="opened" />
+              </div>
+
+              <p className="text-sm font-medium text-amber-200">
+                Chúc mừng {player.name} đã trúng thưởng
+              </p>
+
+              <div className="mt-3 flex items-center justify-center gap-3">
+                <span className="text-4xl" aria-hidden="true">
+                  {wonPrizeIcon}
+                </span>
+                <span className="font-mono text-lg font-semibold text-amber-300 tabular-nums">
+                  Quà #{wonPrizeIndex ?? 1}
+                </span>
+              </div>
+
+              <h2
+                className="font-display mt-2 text-2xl font-bold text-white sm:text-3xl"
+                style={{ textWrap: 'balance' }}
+              >
+                {wonPrizeName}
+              </h2>
+
+              <div className="mt-3 text-xs text-sky-100/80">
+                Bạn đã hoàn thành 1 lượt chọn
+              </div>
+
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    festiveAudio.playButtonTap();
+                    setShowRevealCard(false);
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/25 bg-[#0F294A] px-4 py-2.5 text-sm font-medium text-sky-100 whitespace-nowrap shrink-0 transition-colors hover:bg-[#163864] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
                 >
-                  <GiftBox3D
-                    theme={selectedTheme}
-                    size="lg"
-                    state={drawPhase === 'opening' ? 'opening' : 'opened'}
-                  />
-                </motion.div>
+                  <Eye className="h-4 w-4" />
+                  <span>Ngắm cây thông 3D</span>
+                </button>
 
-                {drawPhase === 'opening' && (
-                  <motion.p
-                    initial={{ opacity: 0, y: 8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="font-display text-xl font-semibold text-amber-200"
-                  >
-                    Đang mở hộp quà bí mật...
-                  </motion.p>
-                )}
-
-                {drawPhase === 'revealed' && (
-                  <motion.div
-                    data-testid="prize-reveal-card"
-                    initial={{ opacity: 0, scale: 0.9, rotateX: 14, y: 20 }}
-                    animate={{ opacity: 1, scale: 1, rotateX: 0, y: 0 }}
-                    transition={{ type: 'spring', stiffness: 280, damping: 22 }}
-                    className="w-full rounded-3xl border border-amber-300/45 bg-white/15 p-6 text-center shadow-2xl backdrop-blur-xl sm:p-8"
-                  >
-                    <p className="text-sm font-medium text-amber-200">
-                      Chúc mừng {player.name} đã trúng thưởng
-                    </p>
-
-                    <div className="mt-3 flex items-center justify-center gap-3">
-                      <span className="text-4xl" aria-hidden="true">
-                        {wonPrizeIcon}
-                      </span>
-                      <span className="font-mono text-lg font-semibold text-amber-300 tabular-nums">
-                        Quà #{wonPrizeIndex ?? 1}
-                      </span>
-                    </div>
-
-                    <h2
-                      className="font-display mt-2 text-2xl font-bold text-white sm:text-3xl"
-                      style={{ textWrap: 'balance' }}
-                    >
-                      {wonPrizeName}
-                    </h2>
-
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2 text-xs text-emerald-100/85">
-                      <span>Bạn đã hoàn thành 1 lượt chọn</span>
-                    </div>
-
-                    <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                      <motion.button
-                        type="button"
-                        onClick={() => {
-                          festiveAudio.playButtonTap();
-                          onExitArena();
-                        }}
-                        whileHover={{ scale: 1.03 }}
-                        whileTap={{ scale: 0.94, rotateX: 8 }}
-                        className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-white/25 bg-white/15 px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 transition-colors hover:bg-white/25 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                      >
-                        <RotateCcw className="h-4 w-4" />
-                        <span>Quay lại màn hình chính</span>
-                      </motion.button>
-                    </div>
-                  </motion.div>
-                )}
+                <motion.button
+                  type="button"
+                  onClick={() => {
+                    festiveAudio.playButtonTap();
+                    onExitArena();
+                  }}
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.94, rotateX: 8 }}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300/50 bg-gradient-to-r from-[#DC2626] to-[#991B1B] px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 shadow-lg transition-all hover:brightness-110 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  <span>Quay lại màn hình chính</span>
+                </motion.button>
               </div>
             </motion.div>
-          )}
-        </AnimatePresence>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Re-open Result Button when user minimizes reveal card to explore 3D scene */}
+      {drawPhase === 'revealed' && !showRevealCard && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-5 z-20 flex justify-center px-4">
+          <button
+            type="button"
+            onClick={() => {
+              festiveAudio.playButtonTap();
+              setShowRevealCard(true);
+            }}
+            className="pointer-events-auto inline-flex cursor-pointer items-center gap-2 rounded-xl border border-amber-300/55 bg-[#071A2E]/95 px-5 py-2.5 text-sm font-semibold text-amber-200 shadow-xl transition-colors hover:bg-[#0D2847] focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
+          >
+            <Gift className="h-4 w-4" />
+            <span>Xem lại phần quà đã trúng</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

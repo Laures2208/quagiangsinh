@@ -122,7 +122,7 @@ export const FestiveLogin: React.FC<FestiveLoginProps> = ({
               </h1>
 
               <p className="mt-3 text-base leading-relaxed text-emerald-50/85">
-                Nhập tên của bạn để nhận quà Giáng Sinh bí mật từ những hộp quà đang rơi. Mỗi người chơi có một lượt chọn may mắn duy nhất.
+                Nhập tên của bạn để bước vào đêm Giáng Sinh 3D và chọn một phần quà trên cây thông. Mỗi người chơi có một lượt chọn may mắn duy nhất.
               </p>
 
               <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>

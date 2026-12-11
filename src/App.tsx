@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { FestiveBackdrop } from './components/FestiveBackdrop';
 import { FestiveLogin } from './components/FestiveLogin';
+import { ChristmasGreetingScreen } from './components/ChristmasGreetingScreen';
 import { GiftDrawArena } from './components/GiftDrawArena';
 import { AdminDashboard } from './components/AdminDashboard';
 import { AdminPasswordModal } from './components/AdminPasswordModal';
@@ -22,6 +23,7 @@ export default function App() {
   const [currentPlayer, setCurrentPlayer] = useState<Player | null>(null);
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
+  const [volume, setVolume] = useState(0.92);
 
   // Real-time subscriptions to Prizes and Players (Firestore or local fallback)
   useEffect(() => {
@@ -66,9 +68,10 @@ export default function App() {
     const match = players.find((p) => p.id === currentPlayer.id);
     if (match) {
       setCurrentPlayer(match);
-    } else if (players.length === 0 && screen === 'arena') {
+    } else if (players.length === 0 && (screen === 'arena' || screen === 'greeting')) {
       // Data was reset by Admin
       window.localStorage.removeItem(CURRENT_PLAYER_STORAGE_KEY);
+      festiveAudio.stopHolidayMusic();
       setCurrentPlayer(null);
       setScreen('login');
     }
@@ -82,15 +85,29 @@ export default function App() {
     });
   };
 
+  const handleVolumeChange = (nextVolume: number) => {
+    setVolume(nextVolume);
+    festiveAudio.setVolume(nextVolume);
+    if (nextVolume > 0 && isMuted) {
+      setIsMuted(false);
+    } else if (nextVolume === 0 && !isMuted) {
+      setIsMuted(true);
+      festiveAudio.setMuted(true);
+    }
+  };
+
   const handlePlayerStart = async (name: string) => {
+    // Trigger cheerful Christmas background music right inside user gesture
+    festiveAudio.startHolidayMusic();
     const existingId = window.localStorage.getItem(CURRENT_PLAYER_STORAGE_KEY);
     const player = await createOrGetPlayer(name, existingId);
     window.localStorage.setItem(CURRENT_PLAYER_STORAGE_KEY, player.id);
     setCurrentPlayer(player);
-    setScreen('arena');
+    setScreen('greeting');
   };
 
   const handleExitArena = () => {
+    festiveAudio.stopHolidayMusic();
     window.localStorage.removeItem(CURRENT_PLAYER_STORAGE_KEY);
     setCurrentPlayer(null);
     setScreen('login');
@@ -98,7 +115,7 @@ export default function App() {
 
   return (
     <div className="relative min-h-screen w-full overflow-x-hidden bg-[#041E17] text-white">
-      <FestiveBackdrop />
+      {screen !== 'arena' && screen !== 'greeting' && <FestiveBackdrop />}
 
       {screen === 'login' && (
         <FestiveLogin
@@ -110,12 +127,23 @@ export default function App() {
         />
       )}
 
+      {screen === 'greeting' && currentPlayer && (
+        <ChristmasGreetingScreen
+          playerName={currentPlayer.name}
+          isMuted={isMuted}
+          onToggleMute={handleToggleMute}
+          onContinue={() => setScreen('arena')}
+        />
+      )}
+
       {screen === 'arena' && currentPlayer && (
         <GiftDrawArena
           player={currentPlayer}
           prizes={prizes}
           isMuted={isMuted}
+          volume={volume}
           onToggleMute={handleToggleMute}
+          onVolumeChange={handleVolumeChange}
           onPlayerUpdated={(updated) => setCurrentPlayer(updated)}
           onExitArena={handleExitArena}
         />

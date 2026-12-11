@@ -28,4 +28,4 @@ export interface RandomDrawResult {
 
 export type PlayerFilterMode = 'all' | 'won';
 
-export type AppScreen = 'login' | 'arena' | 'admin';
+export type AppScreen = 'login' | 'greeting' | 'arena' | 'admin';

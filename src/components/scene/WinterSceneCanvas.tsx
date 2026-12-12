@@ -5,7 +5,7 @@ import { OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import { WinterEnvironment } from './WinterEnvironment';
 import { ChristmasTree3D } from './ChristmasTree3D';
-import { AoiCharacter3D } from './AoiCharacter3D';
+import { Snowman3D } from './Snowman3D';
 import { detectSoftwareWebGL } from './sceneUtils';
 import {
   createInitialChoreographyState,
@@ -188,8 +188,6 @@ const CameraAssistController: React.FC<{
       } else {
         controls.update();
       }
-      camera.updateMatrixWorld(true);
-      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
     }
   });
 
@@ -341,8 +339,8 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
     const diffA = Math.abs(Math.atan2(Math.sin(optA - curCamAngle), Math.cos(optA - curCamAngle)));
     const diffB = Math.abs(Math.atan2(Math.sin(optB - curCamAngle), Math.cos(optB - curCamAngle)));
     const chosenCamAngle = diffA <= diffB ? optA : optB;
-    const camDist = isNarrowViewport ? 8.8 : 7.5;
-    const camY = isNarrowViewport ? 3.25 : 2.8;
+    const camDist = isNarrowViewport ? 7.6 : 6.1;
+    const camY = isNarrowViewport ? 3.05 : 2.55;
 
     choreo.idealCamPos.set(
       midX + Math.cos(chosenCamAngle) * camDist,
@@ -435,7 +433,7 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
             onGiftHoverChange={handleGiftHoverChange}
           />
 
-          <AoiCharacter3D
+          <Snowman3D
             isSoftwareGl={isSoftwareGl}
             isCelebrating={drawPhase === 'revealed'}
             bubbleRef={bubbleRef}

@@ -126,15 +126,21 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
     };
   }, [isMuted]);
 
-  const characterSpeechMessage = useMemo(() => {
+  const snowmanSpeechMessage = useMemo(() => {
     if (drawPhase === 'opening') {
+      if (openingStage === 'picking') {
+        return `Hộp quà này đẹp quá ${player.name} ơi! Để mình nhấc lên mở nhé!`;
+      }
+      if (openingStage === 'opening' || openingStage === 'revealed') {
+        return `Chuẩn bị nhé ${player.name}! Hộp quà đang mở ra rồi...`;
+      }
       return `Tuyệt quá! Để mình đi lấy hộp quà này cho ${player.name} nhé!`;
     }
     if (drawPhase === 'revealed' && wonPrizeName) {
       return `Chúc mừng ${player.name} đã trúng Quà #${wonPrizeIndex ?? 1}: ${wonPrizeName}! Giáng Sinh an lành!`;
     }
     return `Chúc mừng Giáng Sinh ${player.name}! Vui lòng vuốt chọn 1 phần quà.`;
-  }, [drawPhase, player.name, wonPrizeIndex, wonPrizeName]);
+  }, [drawPhase, openingStage, player.name, wonPrizeIndex, wonPrizeName]);
 
   const handleOpeningStageChange = (stage: GiftOpeningStage) => {
     setOpeningStage(stage);
@@ -239,7 +245,7 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
           <WinterSceneCanvas
             drawPhase={drawPhase}
             selectedGiftId={selectedGiftId}
-            speechMessage={characterSpeechMessage}
+            speechMessage={snowmanSpeechMessage}
             onSelectGift={handleSelectGift}
             onOpeningStageChange={handleOpeningStageChange}
             onGiftHoverSound={() => festiveAudio.playHoverChime()}
@@ -371,9 +377,9 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
             <div className="rounded-2xl border border-amber-300/50 bg-[#061628]/92 px-6 py-3 text-center shadow-2xl">
               <p className="font-display text-lg font-semibold text-amber-200 sm:text-xl">
                 {openingStage === 'walking'
-                  ? 'Aoi đang đi tới lấy hộp quà...'
+                  ? 'Người tuyết đang đi tới lấy hộp quà...'
                   : openingStage === 'picking'
-                    ? 'Aoi đang nhấc hộp quà lên...'
+                    ? 'Người tuyết đang nhấc hộp quà lên...'
                     : 'Đang mở hộp quà bí mật...'}
               </p>
             </div>

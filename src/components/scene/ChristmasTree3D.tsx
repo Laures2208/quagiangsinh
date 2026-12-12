@@ -372,17 +372,9 @@ export const ChristmasTree3D: React.FC<ChristmasTree3DProps> = ({
       />
 
       {/* Grounded Contact Shadow beneath Tree */}
-      <mesh position={[0, 0.028, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[2.85, 32]} />
-        <meshBasicMaterial
-          map={contactShadowTex}
-          transparent
-          opacity={0.6}
-          depthWrite={false}
-          polygonOffset
-          polygonOffsetFactor={-2}
-          polygonOffsetUnits={-2}
-        />
+        <meshBasicMaterial map={contactShadowTex} transparent opacity={0.6} depthWrite={false} />
       </mesh>
 
       {/* Auto-Rotating Christmas Tree Assembly */}

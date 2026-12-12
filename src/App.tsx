@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { FestiveBackdrop } from './components/FestiveBackdrop';
 import { FestiveLogin } from './components/FestiveLogin';
 import { ChristmasGreetingScreen } from './components/ChristmasGreetingScreen';
@@ -62,22 +62,13 @@ export default function App() {
     };
   }, []);
 
-  const prevPlayersCountRef = useRef(0);
-
   // Keep currentPlayer synced if admin resets or updates data
   useEffect(() => {
-    const prevCount = prevPlayersCountRef.current;
-    prevPlayersCountRef.current = players.length;
-
     if (!currentPlayer) return;
     const match = players.find((p) => p.id === currentPlayer.id);
     if (match) {
       setCurrentPlayer(match);
-    } else if (
-      prevCount > 0 &&
-      players.length === 0 &&
-      (screen === 'arena' || screen === 'greeting')
-    ) {
+    } else if (players.length === 0 && (screen === 'arena' || screen === 'greeting')) {
       // Data was reset by Admin
       window.localStorage.removeItem(CURRENT_PLAYER_STORAGE_KEY);
       festiveAudio.stopHolidayMusic();

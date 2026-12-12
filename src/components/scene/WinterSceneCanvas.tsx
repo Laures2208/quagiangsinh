@@ -1,18 +1,24 @@
 import React, { Component, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { addAfterEffect, Canvas, useThree } from '@react-three/fiber';
+import { addAfterEffect, Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer } from '@react-three/postprocessing';
 import { WinterEnvironment } from './WinterEnvironment';
 import { ChristmasTree3D } from './ChristmasTree3D';
-import { Snowman3D } from './Snowman3D';
+import { AoiCharacter3D } from './AoiCharacter3D';
 import { detectSoftwareWebGL } from './sceneUtils';
+import {
+  createInitialChoreographyState,
+  type GiftChoreographyState,
+  type GiftOpeningStage,
+} from './sceneTypes';
 
 interface WinterSceneCanvasProps {
   drawPhase: 'idle' | 'opening' | 'revealed';
   selectedGiftId: string | null;
   speechMessage: string;
   onSelectGift: (giftId: string) => void;
+  onOpeningStageChange?: (stage: GiftOpeningStage) => void;
   onGiftHoverSound?: () => void;
 }
 
@@ -70,7 +76,7 @@ const SoftwareLoopPacer: React.FC<{ enabled: boolean }> = ({ enabled }) => {
         if (active) {
           invalidate();
         }
-      }, 85);
+      }, 120);
     };
 
     const unsubAfter = addAfterEffect(() => {
@@ -121,11 +127,81 @@ const ResponsiveCameraSync: React.FC<{
   return null;
 };
 
+const CameraAssistController: React.FC<{
+  controlsRef: React.RefObject<React.ComponentRef<typeof OrbitControls> | null>;
+  choreographyRef: React.MutableRefObject<GiftChoreographyState>;
+  isSoftwareGl: boolean;
+}> = ({ controlsRef, choreographyRef, isSoftwareGl }) => {
+  const { camera } = useThree();
+
+  useFrame((_, delta) => {
+    const choreo = choreographyRef.current;
+    if (!choreo.cameraAssistActive) return;
+    if (choreo.stage !== 'walking' && choreo.stage !== 'picking' && choreo.stage !== 'opening') {
+      return;
+    }
+
+    const dt = isSoftwareGl ? Math.min(delta, 0.35) : Math.min(delta, 0.1);
+    const dampLambda = choreo.stage === 'walking' ? 2.8 : 4.2;
+
+    camera.position.x = THREE.MathUtils.damp(
+      camera.position.x,
+      choreo.idealCamPos.x,
+      dampLambda,
+      dt
+    );
+    camera.position.y = THREE.MathUtils.damp(
+      camera.position.y,
+      choreo.idealCamPos.y,
+      dampLambda,
+      dt
+    );
+    camera.position.z = THREE.MathUtils.damp(
+      camera.position.z,
+      choreo.idealCamPos.z,
+      dampLambda,
+      dt
+    );
+
+    const controls = controlsRef.current;
+    if (controls) {
+      controls.target.x = THREE.MathUtils.damp(
+        controls.target.x,
+        choreo.idealCamTarget.x,
+        dampLambda + 0.8,
+        dt
+      );
+      controls.target.y = THREE.MathUtils.damp(
+        controls.target.y,
+        choreo.idealCamTarget.y,
+        dampLambda + 0.8,
+        dt
+      );
+      controls.target.z = THREE.MathUtils.damp(
+        controls.target.z,
+        choreo.idealCamTarget.z,
+        dampLambda + 0.8,
+        dt
+      );
+      if (isSoftwareGl) {
+        camera.lookAt(controls.target);
+      } else {
+        controls.update();
+      }
+      camera.updateMatrixWorld(true);
+      camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
+    }
+  });
+
+  return null;
+};
+
 export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
   drawPhase,
   selectedGiftId,
   speechMessage,
   onSelectGift,
+  onOpeningStageChange,
   onGiftHoverSound,
 }) => {
   const isSoftwareGl = useMemo(() => detectSoftwareWebGL(), []);
@@ -137,6 +213,9 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
   const cleanupListenersRef = useRef<(() => void) | null>(null);
   const resumeTimerRef = useRef<number | null>(null);
   const bubbleRef = useRef<HTMLDivElement | null>(null);
+  const orbitControlsRef = useRef<React.ComponentRef<typeof OrbitControls> | null>(null);
+  const cameraRef = useRef<THREE.Camera | null>(null);
+  const choreographyRef = useRef<GiftChoreographyState>(createInitialChoreographyState());
 
   useEffect(() => {
     const handleResize = () => {
@@ -152,11 +231,22 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    if (drawPhase === 'idle') {
+      const choreo = choreographyRef.current;
+      choreo.stage = 'idle';
+      choreo.stageElapsed = 0;
+      choreo.selectedGiftId = null;
+      choreo.cameraAssistActive = false;
+    }
+  }, [drawPhase]);
+
   const handleOrbitStart = () => {
     if (resumeTimerRef.current !== null) {
       window.clearTimeout(resumeTimerRef.current);
       resumeTimerRef.current = null;
     }
+    choreographyRef.current.cameraAssistActive = false;
     setIsUserInteracting(true);
   };
 
@@ -195,6 +285,78 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
     }
   };
 
+  const handleSelectGiftFromTree = (
+    giftId: string,
+    worldPos?: THREE.Vector3,
+    treeRotationY = 0
+  ) => {
+    const choreo = choreographyRef.current;
+    const origin = worldPos ?? new THREE.Vector3(1.4, 0.3, 1.4);
+
+    choreo.selectedGiftId = giftId;
+    choreo.treeFrozenRotationY = treeRotationY;
+    choreo.giftOriginWorld.copy(origin);
+    choreo.giftCurrentWorld.copy(origin);
+
+    const radLen = Math.hypot(origin.x, origin.z);
+    const dirX = radLen > 0.05 ? origin.x / radLen : 0.707;
+    const dirZ = radLen > 0.05 ? origin.z / radLen : 0.707;
+
+    if (origin.y >= 0.75) {
+      // Hanging tree gift glides softly outward to the snow edge within Snowman's reach
+      choreo.giftRestWorld.set(dirX * 2.18, 0.05, dirZ * 2.18);
+      choreo.snowmanTargetWorld.set(dirX * 3.06, 0, dirZ * 3.06);
+    } else {
+      choreo.giftRestWorld.copy(origin);
+      const targetRadius = Math.max(radLen + 0.88, 2.55);
+      choreo.snowmanTargetWorld.set(dirX * targetRadius, 0, dirZ * targetRadius);
+    }
+
+    const facingRotY = Math.atan2(
+      choreo.giftRestWorld.x - choreo.snowmanTargetWorld.x,
+      choreo.giftRestWorld.z - choreo.snowmanTargetWorld.z
+    );
+    choreo.giftFacingRotY = facingRotY;
+
+    choreo.giftHoldWorld.set(
+      choreo.snowmanTargetWorld.x + Math.sin(facingRotY) * 0.74,
+      1.12,
+      choreo.snowmanTargetWorld.z + Math.cos(facingRotY) * 0.74
+    );
+
+    choreo.snowmanStartWorld.copy(choreo.snowmanCurrentWorld);
+
+    // Frame Snowman & gift at a 3/4 angle closest to the current camera azimuth
+    const midX = (choreo.snowmanTargetWorld.x + choreo.giftHoldWorld.x) * 0.5;
+    const midZ = (choreo.snowmanTargetWorld.z + choreo.giftHoldWorld.z) * 0.5;
+    choreo.idealCamTarget.set(midX, 1.42, midZ);
+
+    const baseAngle = Math.atan2(dirZ, dirX);
+    const camPos = cameraRef.current?.position;
+    const curCamAngle = camPos
+      ? Math.atan2(camPos.z - midZ, camPos.x - midX)
+      : Math.atan2(10.6, 0.85);
+    const optA = baseAngle + 1.72;
+    const optB = baseAngle - 1.72;
+    const diffA = Math.abs(Math.atan2(Math.sin(optA - curCamAngle), Math.cos(optA - curCamAngle)));
+    const diffB = Math.abs(Math.atan2(Math.sin(optB - curCamAngle), Math.cos(optB - curCamAngle)));
+    const chosenCamAngle = diffA <= diffB ? optA : optB;
+    const camDist = isNarrowViewport ? 8.8 : 7.5;
+    const camY = isNarrowViewport ? 3.25 : 2.8;
+
+    choreo.idealCamPos.set(
+      midX + Math.cos(chosenCamAngle) * camDist,
+      camY,
+      midZ + Math.sin(chosenCamAngle) * camDist
+    );
+    choreo.cameraAssistActive = true;
+    choreo.stage = 'walking';
+    choreo.stageElapsed = 0;
+
+    onOpeningStageChange?.('walking');
+    onSelectGift(giftId);
+  };
+
   if (contextLost) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-[#081933] p-6 text-center text-white">
@@ -214,7 +376,7 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
     <CanvasErrorBoundary>
       <div className="relative h-full w-full touch-none select-none overflow-hidden">
         <Canvas
-          dpr={isSoftwareGl ? 1 : [1, 2]}
+          dpr={isSoftwareGl ? 0.65 : [1, 2]}
           shadows={isSoftwareGl ? false : 'soft'}
           frameloop={isSoftwareGl ? 'demand' : 'always'}
           camera={{
@@ -229,7 +391,8 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
             toneMapping: THREE.ACESFilmicToneMapping,
             toneMappingExposure: 1.12,
           }}
-          onCreated={({ gl }) => {
+          onCreated={({ gl, camera }) => {
+            cameraRef.current = camera;
             const canvas = gl.domElement;
             const onLost = (e: Event) => {
               e.preventDefault();
@@ -253,6 +416,11 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
             fov={initialCamera.fov}
             isNarrow={isNarrowViewport}
           />
+          <CameraAssistController
+            controlsRef={orbitControlsRef}
+            choreographyRef={choreographyRef}
+            isSoftwareGl={isSoftwareGl}
+          />
 
           <WinterEnvironment isSoftwareGl={isSoftwareGl} />
 
@@ -262,17 +430,21 @@ export const WinterSceneCanvas: React.FC<WinterSceneCanvasProps> = ({
             isUserInteracting={isUserInteracting}
             selectedGiftId={selectedGiftId}
             drawPhase={drawPhase}
-            onSelectGift={onSelectGift}
+            choreographyRef={choreographyRef}
+            onSelectGift={handleSelectGiftFromTree}
             onGiftHoverChange={handleGiftHoverChange}
           />
 
-          <Snowman3D
+          <AoiCharacter3D
             isSoftwareGl={isSoftwareGl}
             isCelebrating={drawPhase === 'revealed'}
             bubbleRef={bubbleRef}
+            choreographyRef={choreographyRef}
+            onStageChange={onOpeningStageChange}
           />
 
           <OrbitControls
+            ref={orbitControlsRef}
             makeDefault
             target={initialCamera.target}
             enablePan={false}

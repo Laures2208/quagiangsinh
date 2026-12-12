@@ -10,6 +10,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { WinterSceneCanvas } from './scene/WinterSceneCanvas';
+import type { GiftOpeningStage } from './scene/sceneTypes';
 import { GiftBox3D } from './GiftBox3D';
 import { fetchTrueRandomIndex, reindexPrizes, selectPrizeByIndex } from '../utils/drawLogic';
 import { festiveAudio } from '../utils/sound';
@@ -76,6 +77,7 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
   const [drawPhase, setDrawPhase] = useState<'idle' | 'opening' | 'revealed'>(
     player.hasPlayed ? 'revealed' : 'idle'
   );
+  const [openingStage, setOpeningStage] = useState<GiftOpeningStage>('idle');
   const [selectedGiftId, setSelectedGiftId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return window.localStorage.getItem(`xmas_box_id_${player.id}`);
@@ -87,6 +89,13 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
   const [drawError, setDrawError] = useState<string | null>(null);
 
   const isDrawingRef = useRef(false);
+  const choreographyResolverRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      choreographyResolverRef.current?.();
+    };
+  }, []);
 
   // Sync if player state updates from Firestore/local reset
   useEffect(() => {
@@ -117,15 +126,26 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
     };
   }, [isMuted]);
 
-  const snowmanSpeechMessage = useMemo(() => {
+  const characterSpeechMessage = useMemo(() => {
     if (drawPhase === 'opening') {
-      return `Tuyệt vời ${player.name}! Đang mở hộp quà bí mật cho bạn...`;
+      return `Tuyệt quá! Để mình đi lấy hộp quà này cho ${player.name} nhé!`;
     }
     if (drawPhase === 'revealed' && wonPrizeName) {
       return `Chúc mừng ${player.name} đã trúng Quà #${wonPrizeIndex ?? 1}: ${wonPrizeName}! Giáng Sinh an lành!`;
     }
     return `Chúc mừng Giáng Sinh ${player.name}! Vui lòng vuốt chọn 1 phần quà.`;
   }, [drawPhase, player.name, wonPrizeIndex, wonPrizeName]);
+
+  const handleOpeningStageChange = (stage: GiftOpeningStage) => {
+    setOpeningStage(stage);
+    if (stage === 'picking') {
+      festiveAudio.playHoverChime();
+    } else if (stage === 'opening') {
+      festiveAudio.playBoxSelectSound();
+    } else if (stage === 'revealed') {
+      choreographyResolverRef.current?.();
+    }
+  };
 
   const handleSelectGift = async (giftId: string) => {
     if (isDrawingRef.current || player.hasPlayed || drawPhase !== 'idle') {
@@ -142,15 +162,27 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(`xmas_box_id_${player.id}`, giftId);
     }
+    setOpeningStage('walking');
     setDrawPhase('opening');
     festiveAudio.playBoxSelectSound();
 
-    const minDramaticDelay = new Promise((resolve) => setTimeout(resolve, 1300));
+    const choreographyDone = new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        choreographyResolverRef.current = null;
+        window.clearTimeout(fallbackTimer);
+        resolve();
+      };
+      const fallbackTimer = window.setTimeout(finish, 8500);
+      choreographyResolverRef.current = finish;
+    });
 
     try {
       const [randomResult] = await Promise.all([
         fetchTrueRandomIndex(orderedPrizes.length),
-        minDramaticDelay,
+        choreographyDone,
       ]);
 
       const chosenPrize = selectPrizeByIndex(orderedPrizes, randomResult.index);
@@ -168,6 +200,7 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       setWonPrizeName(chosenPrize.name);
       setWonPrizeIndex(chosenPrize.index);
       setWonPrizeIcon(chosenPrize.icon || '🎁');
+      setOpeningStage('revealed');
       setDrawPhase('revealed');
       setShowRevealCard(true);
 
@@ -183,7 +216,9 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
       festiveAudio.playGiftRevealFanfare();
       fireFestiveConfetti();
     } catch {
+      choreographyResolverRef.current?.();
       isDrawingRef.current = false;
+      setOpeningStage('idle');
       setDrawPhase('idle');
       setDrawError('Có sự cố khi mở hộp quà. Vui lòng chọn lại một hộp quà khác.');
     }
@@ -195,6 +230,7 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
     <div
       data-testid="gift-arena"
       data-phase={drawPhase}
+      data-opening-stage={openingStage}
       className="relative h-screen w-full overflow-hidden bg-[#06152B] text-white"
     >
       {/* Fullscreen Interactive 3D Winter Night Scene */}
@@ -203,8 +239,9 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
           <WinterSceneCanvas
             drawPhase={drawPhase}
             selectedGiftId={selectedGiftId}
-            speechMessage={snowmanSpeechMessage}
+            speechMessage={characterSpeechMessage}
             onSelectGift={handleSelectGift}
+            onOpeningStageChange={handleOpeningStageChange}
             onGiftHoverSound={() => festiveAudio.playHoverChime()}
           />
         ) : (
@@ -333,7 +370,11 @@ export const GiftDrawArena: React.FC<GiftDrawArenaProps> = ({
           >
             <div className="rounded-2xl border border-amber-300/50 bg-[#061628]/92 px-6 py-3 text-center shadow-2xl">
               <p className="font-display text-lg font-semibold text-amber-200 sm:text-xl">
-                Đang mở hộp quà bí mật...
+                {openingStage === 'walking'
+                  ? 'Aoi đang đi tới lấy hộp quà...'
+                  : openingStage === 'picking'
+                    ? 'Aoi đang nhấc hộp quà lên...'
+                    : 'Đang mở hộp quà bí mật...'}
               </p>
             </div>
           </motion.div>

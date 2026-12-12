@@ -10,6 +10,7 @@ import {
   createStarGeometry,
   createStarGlowTexture,
 } from './sceneUtils';
+import type { GiftChoreographyState } from './sceneTypes';
 
 interface ChristmasTree3DProps {
   isSoftwareGl: boolean;
@@ -17,7 +18,8 @@ interface ChristmasTree3DProps {
   isUserInteracting?: boolean;
   selectedGiftId: string | null;
   drawPhase: 'idle' | 'opening' | 'revealed';
-  onSelectGift: (giftId: string) => void;
+  choreographyRef?: React.MutableRefObject<GiftChoreographyState>;
+  onSelectGift: (giftId: string, worldPos?: THREE.Vector3, treeRotationY?: number) => void;
   onGiftHoverChange?: (hovered: boolean) => void;
 }
 
@@ -82,6 +84,7 @@ export const ChristmasTree3D: React.FC<ChristmasTree3DProps> = ({
   isUserInteracting = false,
   selectedGiftId,
   drawPhase,
+  choreographyRef,
   onSelectGift,
   onGiftHoverChange,
 }) => {
@@ -291,11 +294,14 @@ export const ChristmasTree3D: React.FC<ChristmasTree3DProps> = ({
     const dt = Math.min(delta, 0.1);
     const elapsed = state.clock.elapsedTime;
 
-    // Smooth auto-rotation (~0.58 rad/s) when idle; smoothly pauses during manual drag, gift hover, or prize reveal
-    const shouldAutoRotate =
-      drawPhase === 'idle' && !isUserInteracting && hoveredGiftCount === 0;
-    const targetSpeed = shouldAutoRotate ? 0.58 : 0;
-    rotSpeedRef.current = THREE.MathUtils.damp(rotSpeedRef.current, targetSpeed, 6, dt);
+    // Smooth auto-rotation (~0.58 rad/s) when idle; immediately freezes during selection/opening
+    if (drawPhase !== 'idle') {
+      rotSpeedRef.current = 0;
+    } else {
+      const shouldAutoRotate = !isUserInteracting && hoveredGiftCount === 0;
+      const targetSpeed = shouldAutoRotate ? 0.58 : 0;
+      rotSpeedRef.current = THREE.MathUtils.damp(rotSpeedRef.current, targetSpeed, 6, dt);
+    }
 
     if (treeRootRef.current) {
       treeRootRef.current.rotation.y += rotSpeedRef.current * dt;
@@ -366,9 +372,17 @@ export const ChristmasTree3D: React.FC<ChristmasTree3DProps> = ({
       />
 
       {/* Grounded Contact Shadow beneath Tree */}
-      <mesh position={[0, 0.012, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+      <mesh position={[0, 0.028, 0]} rotation={[-Math.PI / 2, 0, 0]}>
         <circleGeometry args={[2.85, 32]} />
-        <meshBasicMaterial map={contactShadowTex} transparent opacity={0.6} depthWrite={false} />
+        <meshBasicMaterial
+          map={contactShadowTex}
+          transparent
+          opacity={0.6}
+          depthWrite={false}
+          polygonOffset
+          polygonOffsetFactor={-2}
+          polygonOffsetUnits={-2}
+        />
       </mesh>
 
       {/* Auto-Rotating Christmas Tree Assembly */}
@@ -530,7 +544,11 @@ export const ChristmasTree3D: React.FC<ChristmasTree3DProps> = ({
             isInteractive={isInteractive}
             isSelected={selectedGiftId === gift.id}
             drawPhase={drawPhase}
-            onSelect={onSelectGift}
+            choreographyRef={choreographyRef}
+            onSelect={(gid, worldPos) => {
+              const frozenY = treeRootRef.current?.rotation.y ?? 0;
+              onSelectGift(gid, worldPos, frozenY);
+            }}
             onHoverChange={handleGiftHover}
           />
         ))}

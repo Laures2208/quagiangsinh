@@ -2,6 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { useFrame, type ThreeEvent } from '@react-three/fiber';
 import { createVelvetGiftTextures } from './sceneUtils';
+import type { GiftChoreographyState } from './sceneTypes';
+
+const _yAxis = new THREE.Vector3(0, 1, 0);
+const _tmpLocalPos = new THREE.Vector3();
+const _tmpWorldPos = new THREE.Vector3();
 
 export interface GiftColorScheme {
   box: string;
@@ -28,7 +33,8 @@ interface GiftBoxMesh3DProps {
   isInteractive: boolean;
   isSelected: boolean;
   drawPhase: 'idle' | 'opening' | 'revealed';
-  onSelect: (id: string) => void;
+  choreographyRef?: React.MutableRefObject<GiftChoreographyState>;
+  onSelect: (id: string, worldPos?: THREE.Vector3) => void;
   onHoverChange?: (hovered: boolean) => void;
 }
 
@@ -42,6 +48,7 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
   isInteractive,
   isSelected,
   drawPhase,
+  choreographyRef,
   onSelect,
   onHoverChange,
 }) => {
@@ -84,14 +91,53 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
     if (!group || !lid || !boxMat) return;
 
     const elapsed = state.clock.elapsedTime;
+    const choreo = choreographyRef?.current;
+    const isActiveChoreo =
+      isSelected && choreo && choreo.selectedGiftId === id && choreo.stage !== 'idle';
+    const stage = choreo?.stage ?? 'idle';
 
     let targetScale = scale;
     let targetEmissive = 0.03;
+    let targetX = position[0];
     let targetY = position[1];
+    let targetZ = position[2];
     let targetRotZ = rotation[2];
     let targetRotY = rotation[1];
 
-    if (isSelected && drawPhase === 'opening') {
+    if (isActiveChoreo) {
+      _tmpLocalPos
+        .copy(choreo.giftCurrentWorld)
+        .applyAxisAngle(_yAxis, -choreo.treeFrozenRotationY);
+      targetX = _tmpLocalPos.x;
+      targetY = _tmpLocalPos.y;
+      targetZ = _tmpLocalPos.z;
+
+      if (stage === 'walking') {
+        targetScale = scale * 1.15;
+        targetEmissive = 0.48;
+      } else if (stage === 'picking') {
+        targetScale = Math.max(scale * 1.18, 0.92);
+        targetEmissive = 0.78;
+        targetRotY = choreo.giftFacingRotY + Math.PI - choreo.treeFrozenRotationY;
+        targetRotZ = 0;
+      } else if (stage === 'opening') {
+        targetScale = Math.max(scale * 1.24, 0.98);
+        targetEmissive = 0.92;
+        targetY += Math.sin(elapsed * 10) * 0.04;
+        targetRotY = choreo.giftFacingRotY + Math.PI - choreo.treeFrozenRotationY;
+        targetRotZ = 0;
+      } else if (stage === 'revealed') {
+        targetScale = Math.max(scale * 1.22, 0.96);
+        targetEmissive = 0.65;
+        targetY += Math.sin(elapsed * 2.2) * 0.035;
+        targetRotY =
+          choreo.giftFacingRotY +
+          Math.PI -
+          choreo.treeFrozenRotationY +
+          Math.sin(elapsed * 1.4) * 0.14;
+        targetRotZ = 0;
+      }
+    } else if (isSelected && drawPhase === 'opening') {
       targetScale = scale * 1.45;
       targetEmissive = 0.95;
       targetY = position[1] + 0.45 + Math.sin(elapsed * 22) * 0.08;
@@ -113,7 +159,9 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
     group.scale.x = THREE.MathUtils.damp(group.scale.x, targetScale, 10, dt);
     group.scale.y = THREE.MathUtils.damp(group.scale.y, targetScale, 10, dt);
     group.scale.z = THREE.MathUtils.damp(group.scale.z, targetScale, 10, dt);
-    group.position.y = THREE.MathUtils.damp(group.position.y, targetY, 10, dt);
+    group.position.x = THREE.MathUtils.damp(group.position.x, targetX, isActiveChoreo ? 18 : 10, dt);
+    group.position.y = THREE.MathUtils.damp(group.position.y, targetY, isActiveChoreo ? 18 : 10, dt);
+    group.position.z = THREE.MathUtils.damp(group.position.z, targetZ, isActiveChoreo ? 18 : 10, dt);
     group.rotation.z = THREE.MathUtils.damp(group.rotation.z, targetRotZ, 12, dt);
     group.rotation.y = THREE.MathUtils.damp(group.rotation.y, targetRotY, 10, dt);
 
@@ -124,15 +172,18 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
       dt
     );
 
-    const targetLidRotX = isSelected && drawPhase === 'revealed' ? -1.18 : 0;
-    const targetLidY = isSelected && drawPhase === 'revealed' ? 0.56 : 0.43;
-    const targetLidZ = isSelected && drawPhase === 'revealed' ? -0.18 : 0;
+    const isLidOpen =
+      isSelected &&
+      (drawPhase === 'revealed' || (isActiveChoreo && (stage === 'opening' || stage === 'revealed')));
+    const targetLidRotX = isLidOpen ? -1.24 : 0;
+    const targetLidY = isLidOpen ? 0.56 : 0.43;
+    const targetLidZ = isLidOpen ? -0.18 : 0;
 
-    lid.rotation.x = THREE.MathUtils.damp(lid.rotation.x, targetLidRotX, 9, dt);
-    lid.position.y = THREE.MathUtils.damp(lid.position.y, targetLidY, 9, dt);
-    lid.position.z = THREE.MathUtils.damp(lid.position.z, targetLidZ, 9, dt);
+    lid.rotation.x = THREE.MathUtils.damp(lid.rotation.x, targetLidRotX, 10, dt);
+    lid.position.y = THREE.MathUtils.damp(lid.position.y, targetLidY, 10, dt);
+    lid.position.z = THREE.MathUtils.damp(lid.position.z, targetLidZ, 10, dt);
 
-    if (isSelected && drawPhase === 'revealed' && confettiGroupRef.current) {
+    if (isLidOpen && confettiGroupRef.current) {
       revealElapsedRef.current += dt;
       const t = revealElapsedRef.current;
       confettiGroupRef.current.children.forEach((child, idx) => {
@@ -175,7 +226,12 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
     e.stopPropagation();
     setHovered(false);
     document.body.style.cursor = 'auto';
-    onSelect(id);
+    if (groupRef.current) {
+      groupRef.current.getWorldPosition(_tmpWorldPos);
+      onSelect(id, _tmpWorldPos.clone());
+    } else {
+      onSelect(id);
+    }
   };
 
   return (
@@ -189,8 +245,8 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
       onPointerOut={handlePointerOut}
       onClick={handleClick}
     >
-      {/* Hanging golden hook wire for gifts on tree branches */}
-      {isOnTree && (
+      {/* Hanging golden hook wire for gifts on tree branches (hidden once lifted by Snowman) */}
+      {isOnTree && !(isSelected && drawPhase !== 'idle') && (
         <mesh position={[0, 0.56, 0]}>
           <cylinderGeometry args={[0.012, 0.012, 0.22, 6]} />
           <meshStandardMaterial color="#FCD34D" metalness={0.88} roughness={0.18} />
@@ -303,10 +359,12 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
         </mesh>
       </group>
 
-      {/* Inner Golden Light Burst & 3D Confetti on Reveal */}
-      {isSelected && drawPhase === 'revealed' && (
-        <>
-          <pointLight position={[0, 0.6, 0]} color="#FCD34D" intensity={4.5} distance={5} />
+      {/* 3D Confetti Burst on Opening / Reveal */}
+      {isSelected &&
+        (drawPhase === 'revealed' ||
+          (choreographyRef?.current?.selectedGiftId === id &&
+            (choreographyRef.current.stage === 'opening' ||
+              choreographyRef.current.stage === 'revealed'))) && (
           <group ref={confettiGroupRef}>
             {confettiParticles.map((p, idx) => (
               <mesh key={idx}>
@@ -320,8 +378,7 @@ export const GiftBoxMesh3D: React.FC<GiftBoxMesh3DProps> = ({
               </mesh>
             ))}
           </group>
-        </>
-      )}
+        )}
 
       {/* Golden Selection Ring on Hover */}
       {hovered && isInteractive && (
